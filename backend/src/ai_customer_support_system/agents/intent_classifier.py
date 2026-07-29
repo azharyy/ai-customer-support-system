@@ -113,3 +113,72 @@ def calculate_confidence(match_count: int) -> float:
         0.95,
         0.60 + (0.10 * match_count),
     )
+def classify_intent(message: str) -> IntentClassification:
+    """
+    Classify a customer message into one support intent.
+
+    Processing order:
+
+    1. Normalize the message.
+    2. Check for an explicit human handoff request.
+    3. Compare all other intent categories.
+    4. Select the category with the most keyword matches.
+    5. Use a general-question fallback when appropriate.
+    6. Otherwise return UNKNOWN.
+    """
+
+    normalized_message = normalize_text(message)
+
+    # An explicit human request overrides topic classification.
+    handoff_keywords = INTENT_KEYWORDS[SupportIntent.HUMAN_HANDOFF]
+
+    handoff_matches = find_keyword_matches(
+        normalized_message,
+        handoff_keywords,
+    )
+
+    if handoff_matches:
+        return IntentClassification(
+            intent=SupportIntent.HUMAN_HANDOFF,
+            confidence=calculate_confidence(len(handoff_matches)),
+            matched_keywords=handoff_matches,
+        )
+
+    best_intent = SupportIntent.UNKNOWN
+    best_matches: tuple[str, ...] = ()
+
+    for intent, keywords in INTENT_KEYWORDS.items():
+        if intent == SupportIntent.HUMAN_HANDOFF:
+            continue
+
+        current_matches = find_keyword_matches(
+            normalized_message,
+            keywords,
+        )
+
+        # The category with more matching evidence becomes the current best.
+        #
+        # We intentionally use > rather than >= so dictionary order resolves
+        # ties consistently.
+        if len(current_matches) > len(best_matches):
+            best_intent = intent
+            best_matches = current_matches
+
+    if best_matches:
+        return IntentClassification(
+            intent=best_intent,
+            confidence=calculate_confidence(len(best_matches)),
+            matched_keywords=best_matches,
+        )
+
+    # A question without known keywords is treated as a low-confidence FAQ.
+    if "?" in message:
+        return IntentClassification(
+            intent=SupportIntent.GENERAL_FAQ,
+            confidence=0.40,
+        )
+
+    return IntentClassification(
+        intent=SupportIntent.UNKNOWN,
+        confidence=0.20,
+    )
